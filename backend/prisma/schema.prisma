@@ -1,0 +1,645 @@
+// TextileOps Intelligence — Prisma schema
+//
+// Local development uses SQLite (zero setup). Prisma's SQLite connector does
+// not support native enums or arrays, so role/status/type fields are plain
+// String columns validated at the application boundary (see src/validators).
+// A hand-written Postgres DDL mirroring this schema — with native enums,
+// RLS policies and indexes tuned for Supabase — lives in
+// database/migrations/0001_init.sql for production deployment.
+//
+// To switch to Supabase/Postgres: change `provider = "sqlite"` to
+// `provider = "postgresql"` below, point DATABASE_URL at the Supabase
+// connection string, and run `prisma migrate deploy` against
+// database/migrations instead of using `prisma migrate dev`.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Identity & access
+// ---------------------------------------------------------------------------
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  fullName     String
+  role         String   @default("VIEWER") // SUPER_ADMIN | ADMIN | ANALYST | MANAGER | OPERATOR | VIEWER
+  plantId      String?
+  isActive     Boolean  @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  plant      Plant?      @relation(fields: [plantId], references: [id])
+  auditLogs  AuditLog[]
+  dataImports DataImport[]
+  resolvedAlerts Alert[] @relation("AlertResolvedBy")
+
+  @@index([role])
+  @@index([plantId])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  action     String
+  entityType String?
+  entityId   String?
+  metadata   String? // JSON-encoded details
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([action])
+  @@index([createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Master data — org structure
+// ---------------------------------------------------------------------------
+
+model Plant {
+  id         String   @id @default(cuid())
+  code       String   @unique
+  name       String
+  location   String
+  state      String
+  capacitySqFt Int
+  commissionedDate DateTime
+  status     String   @default("ACTIVE") // ACTIVE | MAINTENANCE | INACTIVE
+  createdAt  DateTime @default(now())
+
+  departments      Department[]
+  productionLines  ProductionLine[]
+  machines         Machine[]
+  warehouses       Warehouse[]
+  employees        Employee[]
+  users            User[]
+  productionRecords ProductionRecord[]
+  downtimeEvents   DowntimeEvent[]
+  costRecords      CostRecord[]
+  energyRecords    EnergyRecord[]
+  alerts           Alert[]
+
+  @@index([status])
+}
+
+model Department {
+  id        String   @id @default(cuid())
+  plantId   String
+  code      String
+  name      String
+  functionArea String // SPINNING | WEAVING | KNITTING | DYEING | PRINTING | FINISHING | CUTTING | STITCHING | PACKAGING | MAINTENANCE | QUALITY | WAREHOUSE | ADMIN
+  headcount Int      @default(0)
+  createdAt DateTime @default(now())
+
+  plant           Plant            @relation(fields: [plantId], references: [id])
+  productionLines ProductionLine[]
+  employees       Employee[]
+  productionRecords ProductionRecord[]
+  downtimeEvents  DowntimeEvent[]
+  costRecords     CostRecord[]
+
+  @@unique([plantId, code])
+  @@index([plantId])
+}
+
+model ProductionLine {
+  id           String   @id @default(cuid())
+  plantId      String
+  departmentId String
+  code         String
+  name         String
+  processType  String // SPINNING | WEAVING | KNITTING | DYEING | PRINTING | PROCESSING | FINISHING | CUTTING | STITCHING | ASSEMBLY | PACKAGING
+  capacityPerShift Float
+  status       String   @default("ACTIVE") // ACTIVE | DOWN | MAINTENANCE | IDLE
+  createdAt    DateTime @default(now())
+
+  plant       Plant       @relation(fields: [plantId], references: [id])
+  department  Department  @relation(fields: [departmentId], references: [id])
+  machines    Machine[]
+  productionRecords ProductionRecord[]
+  downtimeEvents DowntimeEvent[]
+
+  @@unique([plantId, code])
+  @@index([plantId])
+  @@index([departmentId])
+}
+
+model Machine {
+  id                 String   @id @default(cuid())
+  plantId            String
+  productionLineId   String
+  machineCode        String   @unique
+  machineType        String // SPINNING_MACHINE | LOOM | KNITTING_MACHINE | DYEING_MACHINE | PRINTING_MACHINE | DRYER | COMPRESSOR | BOILER | FINISHING_MACHINE | CUTTING_MACHINE | SEWING_MACHINE | EMBROIDERY_MACHINE | PACKING_MACHINE
+  manufacturer       String
+  model              String
+  serialNumber       String   @unique
+  installationDate   DateTime
+  capacityUnitsPerHr Float
+  status             String   @default("RUNNING") // RUNNING | IDLE | DOWN | MAINTENANCE | RETIRED
+  maintenanceIntervalDays Int @default(30)
+  healthScore        Float    @default(100)
+  createdAt          DateTime @default(now())
+
+  plant           Plant           @relation(fields: [plantId], references: [id])
+  productionLine  ProductionLine  @relation(fields: [productionLineId], references: [id])
+  telemetry       MachineTelemetry[]
+  productionRecords ProductionRecord[]
+  downtimeEvents  DowntimeEvent[]
+  maintenanceRecords MaintenanceRecord[]
+  qualityInspections QualityInspection[]
+
+  @@index([plantId])
+  @@index([productionLineId])
+  @@index([status])
+}
+
+model MachineTelemetry {
+  id              String   @id @default(cuid())
+  machineId       String
+  timestamp       DateTime
+  temperatureC    Float
+  vibrationMm     Float
+  energyKwh       Float
+  speedRpm        Float
+  pressureBar     Float
+  utilizationPct  Float
+  operatingStatus String // NORMAL | WARNING | CRITICAL
+  errorCode       String?
+  productionRate  Float
+
+  machine Machine @relation(fields: [machineId], references: [id])
+
+  @@index([machineId, timestamp])
+  @@index([operatingStatus])
+}
+
+model Warehouse {
+  id        String   @id @default(cuid())
+  plantId   String
+  code      String   @unique
+  name      String
+  warehouseType String // RAW_MATERIAL | WIP | FINISHED_GOODS | PACKAGING | SPARE_PARTS
+  capacityUnits Float
+  createdAt DateTime @default(now())
+
+  plant     Plant     @relation(fields: [plantId], references: [id])
+  inventoryItems InventoryItem[]
+  movements InventoryMovement[]
+
+  @@index([plantId])
+}
+
+model Employee {
+  id          String   @id @default(cuid())
+  plantId     String
+  departmentId String
+  employeeCode String  @unique
+  fullName    String
+  role        String
+  shiftPattern String  // MORNING | EVENING | NIGHT | ROTATING
+  hireDate    DateTime
+  status      String   @default("ACTIVE") // ACTIVE | INACTIVE
+  createdAt   DateTime @default(now())
+
+  plant      Plant      @relation(fields: [plantId], references: [id])
+  department Department @relation(fields: [departmentId], references: [id])
+  attendanceRecords AttendanceRecord[]
+
+  @@index([plantId])
+  @@index([departmentId])
+}
+
+model AttendanceRecord {
+  id          String   @id @default(cuid())
+  employeeId  String
+  date        DateTime
+  shift       String
+  hoursWorked Float
+  overtimeHours Float @default(0)
+  status      String // PRESENT | ABSENT | LEAVE | HALF_DAY
+
+  employee Employee @relation(fields: [employeeId], references: [id])
+
+  @@index([employeeId, date])
+  @@index([date])
+}
+
+// ---------------------------------------------------------------------------
+// Products & materials
+// ---------------------------------------------------------------------------
+
+model Product {
+  id            String   @id @default(cuid())
+  sku           String   @unique
+  productCode   String
+  name          String
+  category      String // YARN | FABRIC | GARMENT
+  subCategory   String
+  fabricComposition String?
+  color         String?
+  size          String?
+  gsm           Float?
+  unit          String   @default("PCS") // PCS | KG | MTR | SET
+  standardCost  Float
+  sellingPrice  Float
+  targetMarginPct Float
+  createdAt     DateTime @default(now())
+
+  productionRecords ProductionRecord[]
+  qualityInspections QualityInspection[]
+  salesOrderLines SalesOrderLine[]
+  inventoryItems InventoryItem[]
+  costRecords   CostRecord[]
+
+  @@index([category])
+  @@index([subCategory])
+}
+
+model RawMaterial {
+  id           String   @id @default(cuid())
+  code         String   @unique
+  name         String
+  category     String // FIBER | DYE_CHEMICAL | PACKAGING | TRIM
+  unit         String
+  reorderPoint Float
+  standardCost Float
+  createdAt    DateTime @default(now())
+
+  inventoryItems InventoryItem[]
+  purchaseOrderLines PurchaseOrderLine[]
+
+  @@index([category])
+}
+
+model InventoryItem {
+  id            String   @id @default(cuid())
+  warehouseId   String
+  productId     String?
+  rawMaterialId String?
+  itemType      String // RAW_MATERIAL | WIP | FINISHED_GOODS | PACKAGING | SPARE_PART
+  openingStock  Float    @default(0)
+  currentStock  Float    @default(0)
+  unitCost      Float
+  updatedAt     DateTime @updatedAt
+
+  warehouse   Warehouse    @relation(fields: [warehouseId], references: [id])
+  product     Product?     @relation(fields: [productId], references: [id])
+  rawMaterial RawMaterial? @relation(fields: [rawMaterialId], references: [id])
+  movements   InventoryMovement[]
+
+  @@index([warehouseId])
+  @@index([itemType])
+}
+
+model InventoryMovement {
+  id            String   @id @default(cuid())
+  inventoryItemId String
+  warehouseId   String
+  movementType  String // PURCHASE | PRODUCTION_CONSUMPTION | TRANSFER | ADJUSTMENT | WASTAGE | RETURN | SHIPMENT
+  quantity      Float
+  unitCost      Float
+  totalValue    Float
+  referenceType String? // PURCHASE_ORDER | PRODUCTION_RECORD | SALES_ORDER
+  referenceId   String?
+  movementDate  DateTime
+  createdAt     DateTime @default(now())
+
+  inventoryItem InventoryItem @relation(fields: [inventoryItemId], references: [id])
+  warehouse     Warehouse     @relation(fields: [warehouseId], references: [id])
+
+  @@index([inventoryItemId, movementDate])
+  @@index([movementType])
+  @@index([movementDate])
+}
+
+// ---------------------------------------------------------------------------
+// Production
+// ---------------------------------------------------------------------------
+
+model ProductionRecord {
+  id               String   @id @default(cuid())
+  date             DateTime
+  shift            String // MORNING | EVENING | NIGHT
+  plantId          String
+  departmentId     String
+  productionLineId String
+  machineId        String
+  productId        String
+  plannedQuantity  Float
+  producedQuantity Float
+  acceptedQuantity Float
+  rejectedQuantity Float
+  productionHours  Float
+  downtimeHours    Float
+  laborHours       Float
+  energyConsumptionKwh Float
+  rawMaterialQty   Float
+  productionCost   Float
+  qualityScorePct  Float
+  efficiencyPct    Float
+  status           String   @default("COMPLETED") // COMPLETED | IN_PROGRESS | CANCELLED
+  createdAt        DateTime @default(now())
+
+  plant          Plant          @relation(fields: [plantId], references: [id])
+  department     Department     @relation(fields: [departmentId], references: [id])
+  productionLine ProductionLine @relation(fields: [productionLineId], references: [id])
+  machine        Machine        @relation(fields: [machineId], references: [id])
+  product        Product        @relation(fields: [productId], references: [id])
+
+  @@index([date])
+  @@index([plantId, date])
+  @@index([productionLineId, date])
+  @@index([machineId, date])
+  @@index([productId, date])
+}
+
+model DowntimeEvent {
+  id             String   @id @default(cuid())
+  plantId        String
+  departmentId   String
+  productionLineId String
+  machineId      String
+  startTime      DateTime
+  endTime        DateTime
+  durationMinutes Float
+  reasonCategory String // MECHANICAL_FAILURE | ELECTRICAL_FAILURE | PREVENTIVE_MAINTENANCE | MATERIAL_SHORTAGE | QUALITY_ISSUE | OPERATOR_SHORTAGE | CHANGEOVER | UTILITY_FAILURE | UNEXPECTED_BREAKDOWN | OTHER
+  severity       String // LOW | MEDIUM | HIGH | CRITICAL
+  productionImpactUnits Float
+  estimatedCostImpact Float
+  createdAt      DateTime @default(now())
+
+  plant          Plant          @relation(fields: [plantId], references: [id])
+  department     Department     @relation(fields: [departmentId], references: [id])
+  productionLine ProductionLine @relation(fields: [productionLineId], references: [id])
+  machine        Machine        @relation(fields: [machineId], references: [id])
+
+  @@index([startTime])
+  @@index([machineId, startTime])
+  @@index([reasonCategory])
+}
+
+model MaintenanceRecord {
+  id             String   @id @default(cuid())
+  machineId      String
+  maintenanceDate DateTime
+  maintenanceType String // PREVENTIVE | CORRECTIVE | PREDICTIVE
+  technician     String
+  sparePartsCost Float    @default(0)
+  laborCost      Float
+  totalCost      Float
+  downtimeHours  Float
+  issueDescription String
+  resolutionNotes String?
+  status         String   @default("COMPLETED") // SCHEDULED | IN_PROGRESS | COMPLETED | OVERDUE
+  createdAt      DateTime @default(now())
+
+  machine Machine @relation(fields: [machineId], references: [id])
+
+  @@index([machineId, maintenanceDate])
+  @@index([maintenanceType])
+  @@index([status])
+}
+
+model QualityInspection {
+  id              String   @id @default(cuid())
+  date            DateTime
+  productId       String
+  machineId       String?
+  inspectedQty    Float
+  defectQty       Float
+  defectCategory  String? // COLOR_VARIATION | STITCHING_DEFECT | FABRIC_DAMAGE | HOLE | MEASUREMENT_ERROR | PRINTING_DEFECT | DYEING_ISSUE | FINISHING_DEFECT | SHRINKAGE | GSM_DEVIATION | PACKAGING_DEFECT
+  severity        String? // MINOR | MAJOR | CRITICAL
+  rootCause       String?
+  correctiveAction String?
+  resolutionStatus String  @default("OPEN") // OPEN | IN_PROGRESS | RESOLVED
+  firstPassYieldPct Float
+  createdAt       DateTime @default(now())
+
+  product Product  @relation(fields: [productId], references: [id])
+  machine Machine? @relation(fields: [machineId], references: [id])
+
+  @@index([date])
+  @@index([productId, date])
+  @@index([defectCategory])
+}
+
+// ---------------------------------------------------------------------------
+// Procurement & suppliers
+// ---------------------------------------------------------------------------
+
+model Supplier {
+  id           String   @id @default(cuid())
+  code         String   @unique
+  name         String
+  region       String
+  category     String // FIBER | DYE_CHEMICAL | PACKAGING | TRIM | SPARE_PARTS
+  qualityScorePct Float @default(90)
+  onTimeDeliveryPct Float @default(90)
+  createdAt    DateTime @default(now())
+
+  purchaseOrders PurchaseOrder[]
+
+  @@index([region])
+  @@index([category])
+}
+
+model PurchaseOrder {
+  id            String   @id @default(cuid())
+  poNumber      String   @unique
+  supplierId    String
+  orderDate     DateTime
+  expectedDate  DateTime
+  receivedDate  DateTime?
+  totalValue    Float
+  status        String   @default("PENDING") // PENDING | PARTIAL | RECEIVED | CANCELLED | DELAYED
+  createdAt     DateTime @default(now())
+
+  supplier Supplier @relation(fields: [supplierId], references: [id])
+  lines    PurchaseOrderLine[]
+
+  @@index([supplierId, orderDate])
+  @@index([status])
+}
+
+model PurchaseOrderLine {
+  id              String   @id @default(cuid())
+  purchaseOrderId String
+  rawMaterialId   String
+  orderedQty      Float
+  receivedQty     Float    @default(0)
+  unitPrice       Float
+  totalValue      Float
+  qualityScorePct Float?
+
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id])
+  rawMaterial   RawMaterial   @relation(fields: [rawMaterialId], references: [id])
+
+  @@index([purchaseOrderId])
+  @@index([rawMaterialId])
+}
+
+// ---------------------------------------------------------------------------
+// Sales & customers
+// ---------------------------------------------------------------------------
+
+model Customer {
+  id          String   @id @default(cuid())
+  code        String   @unique
+  name        String
+  segment     String // DOMESTIC_RETAIL | WHOLESALE | EXPORT | INSTITUTIONAL | CORPORATE | ECOMMERCE | DISTRIBUTOR
+  region      String
+  createdAt   DateTime @default(now())
+
+  salesOrders SalesOrder[]
+
+  @@index([segment])
+  @@index([region])
+}
+
+model SalesOrder {
+  id          String   @id @default(cuid())
+  orderNumber String   @unique
+  customerId  String
+  orderDate   DateTime
+  region      String
+  status      String   @default("CONFIRMED") // CONFIRMED | SHIPPED | DELIVERED | RETURNED | CANCELLED
+  totalRevenue Float
+  totalCost   Float
+  grossMargin Float
+  createdAt   DateTime @default(now())
+
+  customer Customer @relation(fields: [customerId], references: [id])
+  lines    SalesOrderLine[]
+  shipments Shipment[]
+
+  @@index([customerId, orderDate])
+  @@index([orderDate])
+  @@index([region])
+}
+
+model SalesOrderLine {
+  id           String   @id @default(cuid())
+  salesOrderId String
+  productId    String
+  quantity     Float
+  unitPrice    Float
+  discountPct  Float    @default(0)
+  taxPct       Float    @default(0)
+  revenue      Float
+  cost         Float
+  grossMargin  Float
+
+  salesOrder SalesOrder @relation(fields: [salesOrderId], references: [id])
+  product    Product    @relation(fields: [productId], references: [id])
+
+  @@index([salesOrderId])
+  @@index([productId])
+}
+
+model Shipment {
+  id           String   @id @default(cuid())
+  salesOrderId String
+  shipmentDate DateTime
+  carrier      String
+  destination  String
+  status       String   @default("IN_TRANSIT") // IN_TRANSIT | DELIVERED | DELAYED | RETURNED
+  freightCost  Float
+
+  salesOrder SalesOrder @relation(fields: [salesOrderId], references: [id])
+
+  @@index([salesOrderId])
+  @@index([shipmentDate])
+}
+
+// ---------------------------------------------------------------------------
+// Cost, energy, alerts
+// ---------------------------------------------------------------------------
+
+model CostRecord {
+  id           String   @id @default(cuid())
+  date         DateTime
+  plantId      String
+  departmentId String?
+  productId    String?
+  category     String // RAW_MATERIAL | LABOR | ELECTRICITY | GAS | WATER | MAINTENANCE | LOGISTICS | PACKAGING | OVERHEAD | QUALITY | WASTE
+  amount       Float
+  createdAt    DateTime @default(now())
+
+  plant      Plant       @relation(fields: [plantId], references: [id])
+  department Department? @relation(fields: [departmentId], references: [id])
+  product    Product?    @relation(fields: [productId], references: [id])
+
+  @@index([date])
+  @@index([plantId, date])
+  @@index([category])
+}
+
+model EnergyRecord {
+  id             String   @id @default(cuid())
+  date           DateTime
+  plantId        String
+  utilityType    String // ELECTRICITY | GAS | STEAM | WATER | COMPRESSED_AIR
+  consumption    Float
+  unit           String
+  cost           Float
+  productionUnitsOutput Float
+  createdAt      DateTime @default(now())
+
+  plant Plant @relation(fields: [plantId], references: [id])
+
+  @@index([date])
+  @@index([plantId, date])
+  @@index([utilityType])
+}
+
+model Alert {
+  id          String   @id @default(cuid())
+  plantId     String?
+  type        String // PRODUCTION_BELOW_TARGET | EFFICIENCY_LOW | MACHINE_OVERHEATING | HIGH_VIBRATION | HIGH_DOWNTIME | HIGH_DEFECT_RATE | INVENTORY_SHORTAGE | COST_SPIKE | ENERGY_ANOMALY | MAINTENANCE_OVERDUE | QUALITY_DEGRADATION
+  severity    String // INFO | WARNING | CRITICAL
+  title       String
+  message     String
+  entityType  String?
+  entityId    String?
+  status      String   @default("OPEN") // OPEN | ACKNOWLEDGED | RESOLVED
+  resolvedById String?
+  resolvedAt  DateTime?
+  createdAt   DateTime @default(now())
+
+  plant      Plant? @relation(fields: [plantId], references: [id])
+  resolvedBy User?  @relation("AlertResolvedBy", fields: [resolvedById], references: [id])
+
+  @@index([status])
+  @@index([severity])
+  @@index([createdAt])
+  @@index([type])
+}
+
+model DataImport {
+  id           String   @id @default(cuid())
+  userId       String
+  fileName     String
+  entityType   String
+  totalRows    Int
+  validRows    Int
+  invalidRows  Int
+  status       String   @default("PENDING") // PENDING | VALIDATED | IMPORTED | FAILED
+  errorSummary String?
+  createdAt    DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([status])
+}
