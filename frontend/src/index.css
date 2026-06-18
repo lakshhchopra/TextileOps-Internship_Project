@@ -1,0 +1,39 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light dark;
+}
+
+body {
+  @apply bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 antialiased;
+  font-feature-settings: 'cv11', 'ss01';
+}
+
+h1, h2, h3, .font-display {
+  font-family: 'Lexend', 'Inter', ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: -0.01em;
+}
+
+/* color-scheme: light dark above lets the browser apply native dark form
+   control chrome even outside our .dark class; pin an explicit background
+   so inputs/selects always follow our own light/dark styling instead. */
+input, select, textarea {
+  @apply bg-white dark:bg-slate-900;
+}
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { @apply bg-slate-300 dark:bg-slate-700 rounded-full; }
+
+.card {
+  @apply rounded-xl border border-slate-200/70 bg-white shadow-card transition-shadow duration-200 dark:border-slate-800/70 dark:bg-slate-900;
+}
+.card-interactive {
+  @apply hover:shadow-card-hover hover:-translate-y-0.5 transition-all duration-200;
+}
+
+.skeleton {
+  @apply animate-pulse rounded-md bg-slate-200 dark:bg-slate-800;
+}
