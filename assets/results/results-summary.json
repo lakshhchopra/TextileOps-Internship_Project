@@ -1,0 +1,15 @@
+{
+  "generatedAt": "2026-10-05T17:46:30.818Z",
+  "chartsGenerated": 30,
+  "rowCounts": {
+    "production": 78905,
+    "downtime": 10133,
+    "quality": 19706,
+    "maintenance": 2622,
+    "telemetry": 12504,
+    "sales": 14400,
+    "costs": 7920,
+    "energy": 9396,
+    "movements": 78874
+  }
+}

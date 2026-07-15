@@ -1,0 +1,25 @@
+{
+  "generatedAt": "2026-10-05T17:46:30.814Z",
+  "datasetPeriod": {
+    "start": "2016-01-01T00:00:00.000Z",
+    "end": "2025-12-31T00:00:00.000Z"
+  },
+  "production": {
+    "total": 49140312,
+    "achievementPct": 60.09
+  },
+  "quality": {
+    "overallPct": 89.67
+  },
+  "revenue": {
+    "total": 2563692638
+  },
+  "cost": {
+    "total": 7199322136,
+    "costPerUnit": 163.38
+  },
+  "downtime": {
+    "totalHours": 28361
+  },
+  "grossMarginPct": 18.08
+}
